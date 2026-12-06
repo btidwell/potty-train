@@ -20,12 +20,18 @@ export class NowPage {
   protected soiled = false;
   protected comment = '';
   private audio?: AudioContext;
+  private alarmUntil = 0;
   private announcedOff = false;
   private announcedSit = false;
   private notifiedOff = false;
   private notifiedSit = false;
   private workerReady?: Promise<ServiceWorkerRegistration>;
   private pushInflight?: Promise<void>;
+  private readonly onWorkerMessage = (event: MessageEvent) => {
+    if (event.data?.type === 'potty-alarm') {
+      this.playAlarm();
+    }
+  };
 
   protected readonly state = computed(() => this.api.state());
   protected readonly sitting = computed(() => this.state()?.schedule.active_sit ?? null);
@@ -64,7 +70,15 @@ export class NowPage {
       this.maybeChime();
       this.maybeNotify();
     }, 250);
-    destroyRef.onDestroy(() => window.clearInterval(timer));
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', this.onWorkerMessage);
+    }
+    destroyRef.onDestroy(() => {
+      window.clearInterval(timer);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', this.onWorkerMessage);
+      }
+    });
     void this.start();
   }
 
@@ -80,7 +94,7 @@ export class NowPage {
     this.soundOn.set(next);
     localStorage.setItem('potty_chime', next ? 'on' : 'off');
     if (next) {
-      this.prepareAudio();
+      this.playAlarm();
     }
   }
 
@@ -333,7 +347,12 @@ export class NowPage {
     try {
       const registration = await this.ensureWorker();
       await navigator.serviceWorker.ready;
-      await registration.showNotification(title, { body, tag });
+      await registration.showNotification(title, {
+        body,
+        tag,
+        silent: false,
+        requireInteraction: true,
+      });
     } catch {
       this.workerReady = undefined;
     }
@@ -350,14 +369,14 @@ export class NowPage {
     if (state.schedule.active_sit) {
       if (this.sitLeft() <= 0 && !this.announcedSit) {
         this.announcedSit = true;
-        this.chime();
+        this.playAlarm();
       }
       return;
     }
     this.announcedSit = false;
     if (state.schedule.running && state.schedule.next_sit_at && this.offLeft() <= 0 && !this.announcedOff) {
       this.announcedOff = true;
-      this.chime();
+      this.playAlarm();
     }
     if (this.offLeft() > 0) {
       this.announcedOff = false;
@@ -375,26 +394,38 @@ export class NowPage {
     }
   }
 
-  private chime(): void {
+  /** Loud two-tone square-wave burst. Web Push cannot pick a custom OS sound. */
+  private playAlarm(): void {
+    if (!this.soundOn()) {
+      return;
+    }
     this.prepareAudio();
     const ctx = this.audio;
     if (!ctx) {
       return;
     }
-    const start = ctx.currentTime;
-    [523.25, 659.25].forEach((freq, index) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const at = start + index * 0.16;
-      gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(0.07, at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(at);
-      osc.stop(at + 0.5);
-    });
+    const now = ctx.currentTime;
+    if (now < this.alarmUntil) {
+      return;
+    }
+    const cycles = 10;
+    const cycle = 0.45;
+    this.alarmUntil = now + cycles * cycle;
+    for (let index = 0; index < cycles; index += 1) {
+      ([880, 659.25] as const).forEach((freq, tone) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.value = freq;
+        const at = now + index * cycle + tone * 0.2;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(0.28, at + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(at);
+        osc.stop(at + 0.2);
+      });
+    }
   }
 }
 
