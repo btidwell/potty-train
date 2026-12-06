@@ -29,18 +29,12 @@ self.addEventListener('push', (event) => {
   } catch {
     title = 'Potty log';
   }
+  // Keep options to {body, tag} only. Extra fields like silent /
+  // requireInteraction have broken alert sound on iOS Home Screen apps.
+  // Show the notification first so waitUntil succeeds even if waking
+  // open clients fails; Safari revokes push after silent pushes.
   event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(title, {
-        body,
-        tag,
-        // Explicit so Safari macOS plays the system alert instead of staying quiet.
-        silent: false,
-        // Keeps the toast until dismissed on Chromium desktop.
-        requireInteraction: true,
-      }),
-      wakeOpenClients(),
-    ]),
+    self.registration.showNotification(title, { body, tag }).then(() => wakeOpenClients()),
   );
 });
 
