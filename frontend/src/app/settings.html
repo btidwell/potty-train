@@ -14,6 +14,24 @@
   </label>
 </section>
 
+<section class="card settings">
+  <h2>Notifications</h2>
+  <p class="hint">
+    Sends the same kind of alert the timer uses. On iPhone, put the app in the background after
+    tapping, and check Settings → Notifications for this app if it arrives without sound.
+  </p>
+  <div class="row">
+    <button type="button" (click)="sendTestNotification()" [disabled]="notifyBusy()">
+      Send test notification
+    </button>
+  </div>
+  @if (notifyMessage()) {
+    <p class="banner" [class.error]="notifyTone() === 'error'" [class.ok]="notifyTone() === 'ok'" role="status">
+      {{ notifyMessage() }}
+    </p>
+  }
+</section>
+
 @if (draft(); as form) {
   <form class="card settings" (ngSubmit)="save()">
     <h2>Settings</h2>
