@@ -347,12 +347,9 @@ export class NowPage {
     try {
       const registration = await this.ensureWorker();
       await navigator.serviceWorker.ready;
-      await registration.showNotification(title, {
-        body,
-        tag,
-        silent: false,
-        requireInteraction: true,
-      });
+      // Match the service worker: body+tag only. silent/requireInteraction
+      // muted or broke Home Screen web-app alerts on iPhone.
+      await registration.showNotification(title, { body, tag });
     } catch {
       this.workerReady = undefined;
     }
@@ -383,49 +380,55 @@ export class NowPage {
     }
   }
 
-  private prepareAudio(): void {
+  private async prepareAudio(): Promise<AudioContext | undefined> {
     const Ctx = window.AudioContext;
     if (!Ctx) {
-      return;
+      return undefined;
     }
     this.audio ??= new Ctx();
     if (this.audio.state === 'suspended') {
-      void this.audio.resume();
+      try {
+        await this.audio.resume();
+      } catch {
+        return undefined;
+      }
     }
+    return this.audio;
   }
 
-  /** Loud two-tone square-wave burst. Web Push cannot pick a custom OS sound. */
+  /** Loud two-tone burst while the page is open. Closed-app push uses the OS sound. */
   private playAlarm(): void {
     if (!this.soundOn()) {
       return;
     }
-    this.prepareAudio();
-    const ctx = this.audio;
-    if (!ctx) {
-      return;
-    }
-    const now = ctx.currentTime;
-    if (now < this.alarmUntil) {
-      return;
-    }
-    const cycles = 10;
-    const cycle = 0.45;
-    this.alarmUntil = now + cycles * cycle;
-    for (let index = 0; index < cycles; index += 1) {
-      ([880, 659.25] as const).forEach((freq, tone) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.value = freq;
-        const at = now + index * cycle + tone * 0.2;
-        gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(0.28, at + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(at);
-        osc.stop(at + 0.2);
-      });
-    }
+    void this.prepareAudio().then((ctx) => {
+      if (!ctx || !this.soundOn()) {
+        return;
+      }
+      const now = ctx.currentTime;
+      if (now < this.alarmUntil) {
+        return;
+      }
+      const cycles = 10;
+      const cycle = 0.45;
+      this.alarmUntil = now + cycles * cycle;
+      for (let index = 0; index < cycles; index += 1) {
+        ([880, 659.25] as const).forEach((freq, tone) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          // Sine stays audible on iOS; square was easier for the OS to duck.
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          const at = now + index * cycle + tone * 0.2;
+          gain.gain.setValueAtTime(0.0001, at);
+          gain.gain.exponentialRampToValueAtTime(0.22, at + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(at);
+          osc.stop(at + 0.2);
+        });
+      }
+    });
   }
 }
 
