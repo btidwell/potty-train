@@ -29,7 +29,19 @@ self.addEventListener('push', (event) => {
   } catch {
     title = 'Potty log';
   }
-  event.waitUntil(self.registration.showNotification(title, { body, tag }));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, {
+        body,
+        tag,
+        // Explicit so Safari macOS plays the system alert instead of staying quiet.
+        silent: false,
+        // Keeps the toast until dismissed on Chromium desktop.
+        requireInteraction: true,
+      }),
+      wakeOpenClients(),
+    ]),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -44,3 +56,11 @@ self.addEventListener('notificationclick', (event) => {
     }),
   );
 });
+
+function wakeOpenClients() {
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    for (const client of clients) {
+      client.postMessage({ type: 'potty-alarm' });
+    }
+  });
+}
