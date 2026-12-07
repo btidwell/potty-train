@@ -432,6 +432,39 @@ def test_http_event_cannot_trigger_a_reminder(app):
     assert app.pushes == []
 
 
+def test_push_test_broadcasts_to_every_subscription(app):
+    app.subscribe("https://push.example/a")
+    app.subscribe("https://push.example/b")
+    status, body = app.invoke("POST", "/api/push/test")
+    assert status == 200, body
+    assert body["ok"] is True
+    assert body["devices"] == 2
+    assert len(app.pushes) == 2
+    payloads = [json.loads(item["data"]) for item in app.pushes]
+    assert {item["title"] for item in payloads} == {"Time to go potty"}
+    assert all(item["body"] == "Test alert." for item in payloads)
+    assert all(item["tag"].startswith("test:") for item in payloads)
+    endpoints = {item["subscription_info"]["endpoint"] for item in app.pushes}
+    assert endpoints == {"https://push.example/a", "https://push.example/b"}
+
+
+def test_push_test_requires_a_subscription(app):
+    status, body = app.invoke("POST", "/api/push/test")
+    assert status == 400, body
+    assert "notifications" in body["error"].lower()
+    assert app.pushes == []
+
+
+def test_push_test_includes_child_name(app):
+    app.subscribe()
+    status, body = app.invoke("PUT", "/api/settings", {"child_name": "Sam"})
+    assert status == 200, body
+    status, body = app.invoke("POST", "/api/push/test")
+    assert status == 200, body
+    payload = json.loads(app.pushes[-1]["data"])
+    assert payload["body"] == "Sam. Test alert."
+
+
 def test_subscribe_rejects_non_https_and_caps_the_list(app):
     last = {}
     for index in range(11):
