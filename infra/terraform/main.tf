@@ -184,7 +184,6 @@ resource "aws_lambda_function" "api" {
       # Literal on purpose. Referencing aws_lambda_function.api from its own
       # environment block makes Terraform plan a cycle.
       SCHEDULE_TARGET_ARN     = "arn:aws:lambda:us-east-1:143977713810:function:potty-log-api"
-      NUDGE_QUEUE_URL         = aws_sqs_queue.off_nudge.url
     }
   }
 
@@ -203,23 +202,6 @@ resource "aws_lambda_function" "api" {
 resource "aws_lambda_function_url" "api" {
   function_name      = aws_lambda_function.api.function_name
   authorization_type = "AWS_IAM"
-}
-
-# Delayed messages keep overdue off-potty alerts repeating every 30 seconds.
-# EventBridge Scheduler only has one-minute precision, so it cannot do this.
-resource "aws_sqs_queue" "off_nudge" {
-  name                       = "potty-log-off-nudge"
-  visibility_timeout_seconds = 60
-  message_retention_seconds  = 3600
-}
-
-resource "aws_lambda_event_source_mapping" "off_nudge" {
-  event_source_arn                   = aws_sqs_queue.off_nudge.arn
-  function_name                      = aws_lambda_function.api.arn
-  batch_size                         = 1
-  maximum_batching_window_in_seconds = 0
-  enabled                            = true
-  depends_on                         = [aws_iam_role_policy.api]
 }
 
 resource "aws_lambda_function" "mcp" {
