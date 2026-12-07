@@ -36,7 +36,7 @@ The live stack is Terraform, in `infra/terraform/`.
 
 - **S3** `ui` holds the Angular build. It is private. CloudFront reads it with origin access control.
 - **S3** `data` holds one versioned object, `state/potty-log.json`. Public access is blocked, TLS is required, and the bucket is kept if you delete the stack.
-- **Lambda** `potty-log-api` runs `potty_train.handler.handler`. It can read and write that one object, read the app secret, and manage the two reminder schedules.
+- **Lambda** `potty-log-api` runs `potty_train.handler.handler`. It can read and write that one object, read the app secret, manage the two reminder schedules, and receive overdue off-potty nudges from the `potty-log-off-nudge` SQS queue (every 30 seconds until a sit starts or the timer is stopped).
 - **Lambda** `potty-log-mcp` serves schedule/sheet tools over MCP (IAM Function URL).
 - **Lambda** `potty-log-agent` is a streaming Strands chat agent (x.ai + OTEL). CloudFront routes `/api/chat*` to it.
 - **Secrets Manager** holds one aggregated secret (`potty-log`) as JSON key/value pairs: `password`, `token_key`, `vapid_private_pem`, `vapid_public_pem`, `xai_api_key`. Add the xAI key in the console after apply; Terraform will not overwrite later edits.

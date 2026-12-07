@@ -4,6 +4,10 @@ The open page notifies itself. This module asks Scheduler to invoke the
 Lambda when the phone is closed, and sends immediately when a deadline is
 already past. A deadline inside the next minute is left to the open page:
 Scheduler rejects an at() time that is too close.
+
+After the off-potty alert fires, overdue nudges continue every 30 seconds
+via an SQS delayed message until a sit starts or the timer is stopped.
+EventBridge cannot do sub-minute repeats; SQS DelaySeconds can.
 """
 
 from __future__ import annotations
@@ -16,17 +20,22 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-from potty_train.push import PushFailed, deliver, off_notification, sit_notification
+from potty_train.push import PushFailed, deliver, off_notification, off_nudge_notification, sit_notification
 
 OFF_SCHEDULE = "potty-log-off"
 SIT_SCHEDULE = "potty-log-sit"
 LEAD = timedelta(seconds=60)
+NUDGE_DELAY_SECONDS = 30
 
 
 def scheduling_enabled() -> bool:
     if os.environ.get("POTTY_ENV") == "local":
         return False
     return bool(os.environ.get("SCHEDULER_ROLE_ARN"))
+
+
+def nudge_queue_url() -> str:
+    return os.environ.get("NUDGE_QUEUE_URL", "").strip()
 
 
 def sync_reminders(state: dict[str, Any], now: datetime) -> bool:
@@ -38,7 +47,7 @@ def sync_reminders(state: dict[str, Any], now: datetime) -> bool:
 
 
 def apply_reminder(state: dict[str, Any], reminder: dict[str, Any]) -> bool:
-    """Handle a Scheduler invocation. Raises PushFailed so the invoke is retried."""
+    """Handle a Scheduler or SQS nudge invocation. Raises PushFailed so the invoke is retried."""
     reminders = _reminders(state)
     kind = reminder.get("kind")
     if kind == "off":
@@ -48,6 +57,14 @@ def apply_reminder(state: dict[str, Any], reminder: dict[str, Any]) -> bool:
             return changed
         if deliver(state, *off_notification(state), required=True) == "sent":
             reminders["off_sent_for"] = token
+            _enqueue_off_nudge(token)
+        return True
+    if kind == "off_nudge":
+        token = str(reminder.get("due") or "")
+        if not _off_needs_nudge(state, token):
+            return False
+        if deliver(state, *off_nudge_notification(state), required=True) == "sent":
+            _enqueue_off_nudge(token)
         return True
     if kind == "sit":
         token = str(reminder.get("started_at") or "")
@@ -77,7 +94,7 @@ def _sync_off(state: dict[str, Any], reminders: dict[str, Any], now: datetime) -
         return False
     if reminders.get("off_sent_for") == token:
         return False
-    return _send(state, reminders, "off_sent_for", str(token), off_notification(state))
+    return _send(state, reminders, "off_sent_for", str(token), off_notification(state), nudge=True)
 
 
 def _sync_sit(state: dict[str, Any], reminders: dict[str, Any], now: datetime) -> bool:
@@ -98,7 +115,7 @@ def _sync_sit(state: dict[str, Any], reminders: dict[str, Any], now: datetime) -
         return False
     if reminders.get("sit_sent_for") == token:
         return False
-    return _send(state, reminders, "sit_sent_for", token, sit_notification(state))
+    return _send(state, reminders, "sit_sent_for", token, sit_notification(state), nudge=False)
 
 
 def _send(
@@ -107,6 +124,8 @@ def _send(
     field: str,
     token: str,
     message: tuple[str, str, str],
+    *,
+    nudge: bool,
 ) -> bool:
     try:
         result = deliver(state, *message, required=False)
@@ -115,6 +134,8 @@ def _send(
         return True
     if result == "sent":
         reminders[field] = token
+        if nudge:
+            _enqueue_off_nudge(token)
         return True
     return False
 
@@ -128,6 +149,14 @@ def _off_still_due(state: dict[str, Any], reminders: dict[str, Any], token: str)
     return reminders.get("off_sent_for") != token
 
 
+def _off_needs_nudge(state: dict[str, Any], token: str) -> bool:
+    """Keep nudging while the off timer is overdue and no sit has started."""
+    schedule = state.get("schedule") or {}
+    if not token or schedule.get("active_sit") or not schedule.get("running"):
+        return False
+    return schedule.get("next_sit_at") == token
+
+
 def _sit_still_due(state: dict[str, Any], reminders: dict[str, Any], token: str) -> bool:
     if not token:
         return False
@@ -135,6 +164,20 @@ def _sit_still_due(state: dict[str, Any], reminders: dict[str, Any], token: str)
     if active.get("started_at") != token:
         return False
     return reminders.get("sit_sent_for") != token
+
+
+def _enqueue_off_nudge(token: str) -> None:
+    queue_url = nudge_queue_url()
+    if not queue_url or not token or os.environ.get("POTTY_ENV") == "local":
+        return
+    try:
+        _sqs().send_message(
+            QueueUrl=queue_url,
+            DelaySeconds=NUDGE_DELAY_SECONDS,
+            MessageBody=json.dumps({"reminder": {"kind": "off_nudge", "due": token}}),
+        )
+    except Exception:
+        logger.exception("Could not enqueue the next off-potty nudge.")
 
 
 def _reminders(state: dict[str, Any]) -> dict[str, Any]:
@@ -213,6 +256,12 @@ def _client() -> Any:
     import boto3
 
     return boto3.client("scheduler")
+
+
+def _sqs() -> Any:
+    import boto3
+
+    return boto3.client("sqs")
 
 
 def _error_code(exc: BaseException) -> str:
