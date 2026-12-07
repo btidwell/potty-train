@@ -207,10 +207,20 @@ resource "aws_lambda_function_url" "api" {
 
 # Delayed messages keep overdue off-potty alerts repeating every 30 seconds.
 # EventBridge Scheduler only has one-minute precision, so it cannot do this.
+#
+# The deploy role grants itself sqs:* in the same apply that creates this
+# queue. Wait after that policy update so CreateQueue is not evaluated
+# against the previous role document (IAM is eventually consistent).
+resource "time_sleep" "wait_for_deploy_sqs_iam" {
+  depends_on      = [aws_iam_role_policy.github_deploy]
+  create_duration = "30s"
+}
+
 resource "aws_sqs_queue" "off_nudge" {
   name                       = "potty-log-off-nudge"
   visibility_timeout_seconds = 60
   message_retention_seconds  = 3600
+  depends_on                 = [time_sleep.wait_for_deploy_sqs_iam]
 }
 
 resource "aws_lambda_event_source_mapping" "off_nudge" {

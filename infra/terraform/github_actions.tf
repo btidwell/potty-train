@@ -239,7 +239,10 @@ resource "aws_iam_role_policy" "github_deploy" {
         Sid      = "OffNudgeQueue"
         Effect   = "Allow"
         Action   = ["sqs:*"]
-        Resource = "arn:aws:sqs:us-east-1:143977713810:potty-log-off-nudge"
+        Resource = [
+          "arn:aws:sqs:us-east-1:143977713810:potty-log-off-nudge",
+          "arn:aws:sqs:us-east-1:143977713810:potty-log-*",
+        ]
       },
       {
         Sid    = "LambdaEventSourceMappings"
