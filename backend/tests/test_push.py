@@ -57,21 +57,11 @@ class FakeScheduler:
         self.deleted.append(Name)
 
 
-class FakeSqs:
-    def __init__(self) -> None:
-        self.messages: list[dict] = []
-
-    def send_message(self, **kwargs):
-        self.messages.append(kwargs)
-        return {"MessageId": str(len(self.messages))}
-
-
 class App:
-    def __init__(self, path: Path, scheduler: FakeScheduler, pushes: list[dict], sqs: FakeSqs) -> None:
+    def __init__(self, path: Path, scheduler: FakeScheduler, pushes: list[dict]) -> None:
         self.path = path
         self.scheduler = scheduler
         self.pushes = pushes
-        self.sqs = sqs
         self.clock = {"now": START}
         self.token = "test-token"
 
@@ -99,19 +89,6 @@ class App:
 
     def remind(self, reminder: dict):
         return handler({"reminder": reminder}, None)
-
-    def nudge(self, due: str):
-        return handler(
-            {
-                "Records": [
-                    {
-                        "eventSource": "aws:sqs",
-                        "body": json.dumps({"reminder": {"kind": "off_nudge", "due": due}}),
-                    }
-                ]
-            },
-            None,
-        )
 
     def subscribe(self, endpoint: str = "https://push.example/device"):
         status, body = self.invoke(
@@ -147,7 +124,6 @@ def app(monkeypatch, tmp_path):
     private, public = _pem_pair()
     path = tmp_path / "state.json"
     scheduler = FakeScheduler()
-    sqs = FakeSqs()
     pushes: list[dict] = []
     clock = {"now": START}
 
@@ -155,7 +131,6 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setenv("POTTY_ORIGIN_SECRET", "origin-secret")
     monkeypatch.setenv("SCHEDULER_ROLE_ARN", "arn:aws:iam::143977713810:role/potty-log-scheduler")
     monkeypatch.setenv("SCHEDULE_TARGET_ARN", "arn:aws:lambda:us-east-1:143977713810:function:potty-log-api")
-    monkeypatch.setenv("NUDGE_QUEUE_URL", "https://sqs.example/potty-log-off-nudge")
     monkeypatch.setenv("VAPID_SUBJECT", "mailto:test@example.com")
     monkeypatch.setenv("POTTY_VAPID_PRIVATE_PEM", private)
     monkeypatch.setenv("POTTY_VAPID_PUBLIC_PEM", public)
@@ -166,14 +141,13 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(handler_mod, "session_allows", lambda event: True)
     monkeypatch.setattr(handler_mod, "_server_now", lambda: clock["now"])
     monkeypatch.setattr("potty_train.reminders._client", lambda: scheduler)
-    monkeypatch.setattr("potty_train.reminders._sqs", lambda: sqs)
 
     def fake_webpush(**kwargs):
         pushes.append(kwargs)
         return None
 
     monkeypatch.setattr(push, "webpush", fake_webpush)
-    built = App(path, scheduler, pushes, sqs)
+    built = App(path, scheduler, pushes)
     built.clock = clock
     return built
 
@@ -376,16 +350,17 @@ def test_matching_reminder_sends_once(app):
     assert len(app.pushes) == 1
 
 
-def test_off_reminder_enqueues_a_thirty_second_nudge(app):
+def test_off_reminder_starts_a_minute_rate_nudge(app):
     app.subscribe()
     app.invoke("POST", "/api/schedule/start-timer")
     token = app.stored()["schedule"]["next_sit_at"]
     assert app.remind({"kind": "off", "due": token}) == {"ok": True}
-    assert len(app.sqs.messages) == 1
-    message = app.sqs.messages[0]
-    assert message["QueueUrl"] == "https://sqs.example/potty-log-off-nudge"
-    assert message["DelaySeconds"] == 30
-    assert json.loads(message["MessageBody"]) == {"reminder": {"kind": "off_nudge", "due": token}}
+    nudge = app.scheduler.schedules["potty-log-off-nudge"]
+    assert nudge["ScheduleExpression"] == "rate(1 minute)"
+    assert nudge["State"] == "ENABLED"
+    assert "ActionAfterCompletion" not in nudge
+    assert json.loads(nudge["Target"]["Input"]) == {"reminder": {"kind": "off_nudge", "due": token}}
+    assert app.stored()["reminders"]["off_nudge_for"] == token
 
 
 def test_off_nudge_repeats_until_sit_or_stop(app):
@@ -394,36 +369,38 @@ def test_off_nudge_repeats_until_sit_or_stop(app):
     token = app.stored()["schedule"]["next_sit_at"]
     assert app.remind({"kind": "off", "due": token}) == {"ok": True}
     assert len(app.pushes) == 1
-    assert len(app.sqs.messages) == 1
+    assert "potty-log-off-nudge" in app.scheduler.schedules
 
-    assert app.nudge(token) == {"ok": True}
+    assert app.remind({"kind": "off_nudge", "due": token}) == {"ok": True}
     assert len(app.pushes) == 2
     nudge_payload = json.loads(app.pushes[1]["data"])
     assert nudge_payload["title"] == "Time to go potty"
     assert nudge_payload["tag"].startswith(f"off-nudge:{token}:")
-    assert len(app.sqs.messages) == 2
-    assert app.sqs.messages[1]["DelaySeconds"] == 30
+    assert "potty-log-off-nudge" in app.scheduler.schedules
 
     app.invoke("POST", "/api/schedule/start-sit", {"kind": "scheduled"})
-    assert app.nudge(token) == {"ok": True}
+    assert "potty-log-off-nudge" not in app.scheduler.schedules
+    assert app.stored()["reminders"].get("off_nudge_for") in (None, "")
+    assert app.remind({"kind": "off_nudge", "due": token}) == {"ok": True}
     assert len(app.pushes) == 2
-    assert len(app.sqs.messages) == 2
 
     app.invoke("POST", "/api/schedule/cancel-sit")
     app.invoke("POST", "/api/schedule/stop-timer")
-    assert app.nudge(token) == {"ok": True}
+    assert "potty-log-off-nudge" not in app.scheduler.schedules
+    assert app.remind({"kind": "off_nudge", "due": token}) == {"ok": True}
     assert len(app.pushes) == 2
-    assert len(app.sqs.messages) == 2
 
 
-def test_past_off_deadline_also_enqueues_a_nudge(app):
+def test_past_off_deadline_also_starts_a_nudge_schedule(app):
     app.subscribe()
     app.invoke("POST", "/api/schedule/start-timer")
     app.clock["now"] = START + timedelta(minutes=16)
     app.invoke("PUT", "/api/settings", {})
     assert len(app.pushes) == 1
-    assert len(app.sqs.messages) == 1
-    assert json.loads(app.sqs.messages[0]["MessageBody"])["reminder"]["due"] == OFF_DUE
+    nudge = app.scheduler.schedules["potty-log-off-nudge"]
+    assert nudge["ScheduleExpression"] == "rate(1 minute)"
+    assert json.loads(nudge["Target"]["Input"])["reminder"]["due"] == OFF_DUE
+    assert app.stored()["reminders"]["off_nudge_for"] == OFF_DUE
 
 
 def test_off_reminder_during_a_sit_does_not_send(app):

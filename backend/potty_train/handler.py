@@ -5,8 +5,8 @@ so the phone UI can refresh from one response.
 
 EventBridge Scheduler invokes the same function with a reminder event when
 a timer deadline arrives and the phone may be closed. Overdue off-potty
-nudges arrive as SQS records every 30 seconds. Neither path is an HTTP
-request and neither passes through CloudFront.
+nudges use the same reminder path on a rate(1 minute) schedule. That event
+is not an HTTP request and does not pass through CloudFront.
 """
 
 from __future__ import annotations
@@ -55,8 +55,6 @@ _SCHEDULE_CONFLICTS = {
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    if _is_sqs_event(event):
-        return _from_sqs(event)
     if _is_reminder_event(event):
         return _remind(event)
     if not _from_cloudfront(event):
@@ -270,23 +268,6 @@ def _remind(event: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
-def _from_sqs(event: dict[str, Any]) -> dict[str, Any]:
-    for record in event.get("Records") or []:
-        if not isinstance(record, dict):
-            continue
-        try:
-            payload = json.loads(record.get("body") or "{}")
-        except json.JSONDecodeError:
-            logger.warning("Ignoring non-JSON off-nudge message.")
-            continue
-        reminder = payload.get("reminder") if isinstance(payload, dict) else None
-        if not isinstance(reminder, dict) or reminder.get("kind") != "off_nudge":
-            logger.warning("Ignoring unexpected SQS payload.")
-            continue
-        _remind({"reminder": reminder})
-    return {"ok": True}
-
-
 def _sync_after_save(state: dict[str, Any], etag: str, now: datetime) -> None:
     try:
         if sync_reminders(state, now):
@@ -302,18 +283,8 @@ def _save_quietly(state: dict[str, Any], etag: str) -> None:
         logger.exception("Could not save push subscriptions after a failed send.")
 
 
-def _is_sqs_event(event: dict[str, Any]) -> bool:
-    records = event.get("Records")
-    if not isinstance(records, list) or not records:
-        return False
-    first = records[0]
-    return isinstance(first, dict) and first.get("eventSource") == "aws:sqs"
-
-
 def _is_reminder_event(event: dict[str, Any]) -> bool:
     if "httpMethod" in event or "requestContext" in event:
-        return False
-    if _is_sqs_event(event):
         return False
     reminder = event.get("reminder")
     return isinstance(reminder, dict) and reminder.get("kind") in {"off", "sit", "off_nudge"}

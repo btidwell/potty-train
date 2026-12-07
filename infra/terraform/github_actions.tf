@@ -236,24 +236,6 @@ resource "aws_iam_role_policy" "github_deploy" {
         Resource = "arn:aws:lambda:us-east-1:753240598075:layer:LambdaAdapterLayerX86:*"
       },
       {
-        Sid      = "OffNudgeQueue"
-        Effect   = "Allow"
-        Action   = ["sqs:*"]
-        Resource = "arn:aws:sqs:us-east-1:143977713810:potty-log-off-nudge"
-      },
-      {
-        Sid    = "LambdaEventSourceMappings"
-        Effect = "Allow"
-        Action = [
-          "lambda:CreateEventSourceMapping",
-          "lambda:GetEventSourceMapping",
-          "lambda:UpdateEventSourceMapping",
-          "lambda:DeleteEventSourceMapping",
-          "lambda:ListEventSourceMappings",
-        ]
-        Resource = "*"
-      },
-      {
         Sid    = "CloudFront"
         Effect = "Allow"
         Action = [

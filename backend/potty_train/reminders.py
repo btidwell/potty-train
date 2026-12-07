@@ -5,9 +5,9 @@ Lambda when the phone is closed, and sends immediately when a deadline is
 already past. A deadline inside the next minute is left to the open page:
 Scheduler rejects an at() time that is too close.
 
-After the off-potty alert fires, overdue nudges continue every 30 seconds
-via an SQS delayed message until a sit starts or the timer is stopped.
-EventBridge cannot do sub-minute repeats; SQS DelaySeconds can.
+After the off-potty alert fires, a rate(1 minute) schedule keeps nudging
+until a sit starts or the timer is stopped. Scheduler cannot fire faster
+than once a minute.
 """
 
 from __future__ import annotations
@@ -24,18 +24,14 @@ from potty_train.push import PushFailed, deliver, off_notification, off_nudge_no
 
 OFF_SCHEDULE = "potty-log-off"
 SIT_SCHEDULE = "potty-log-sit"
+NUDGE_SCHEDULE = "potty-log-off-nudge"
 LEAD = timedelta(seconds=60)
-NUDGE_DELAY_SECONDS = 30
 
 
 def scheduling_enabled() -> bool:
     if os.environ.get("POTTY_ENV") == "local":
         return False
     return bool(os.environ.get("SCHEDULER_ROLE_ARN"))
-
-
-def nudge_queue_url() -> str:
-    return os.environ.get("NUDGE_QUEUE_URL", "").strip()
 
 
 def sync_reminders(state: dict[str, Any], now: datetime) -> bool:
@@ -47,7 +43,7 @@ def sync_reminders(state: dict[str, Any], now: datetime) -> bool:
 
 
 def apply_reminder(state: dict[str, Any], reminder: dict[str, Any]) -> bool:
-    """Handle a Scheduler or SQS nudge invocation. Raises PushFailed so the invoke is retried."""
+    """Handle a Scheduler invocation. Raises PushFailed so the invoke is retried."""
     reminders = _reminders(state)
     kind = reminder.get("kind")
     if kind == "off":
@@ -57,14 +53,13 @@ def apply_reminder(state: dict[str, Any], reminder: dict[str, Any]) -> bool:
             return changed
         if deliver(state, *off_notification(state), required=True) == "sent":
             reminders["off_sent_for"] = token
-            _enqueue_off_nudge(token)
+            _ensure_off_nudge_schedule(reminders, token)
         return True
     if kind == "off_nudge":
         token = str(reminder.get("due") or "")
         if not _off_needs_nudge(state, token):
-            return False
-        if deliver(state, *off_nudge_notification(state), required=True) == "sent":
-            _enqueue_off_nudge(token)
+            return _clear_off_nudge(reminders)
+        deliver(state, *off_nudge_notification(state), required=True)
         return True
     if kind == "sit":
         token = str(reminder.get("started_at") or "")
@@ -82,7 +77,10 @@ def _sync_off(state: dict[str, Any], reminders: dict[str, Any], now: datetime) -
     token = schedule.get("next_sit_at")
     if not schedule.get("running") or not token:
         changed = _delete_schedule(OFF_SCHEDULE)
+        changed = _clear_off_nudge(reminders) or changed
         return _clear_field(reminders, "off_scheduled_for") or changed
+    if schedule.get("active_sit"):
+        return _clear_off_nudge(reminders)
     due = _parse(str(token))
     if due - now > LEAD:
         if reminders.get("off_scheduled_for") == token or not scheduling_enabled():
@@ -90,10 +88,10 @@ def _sync_off(state: dict[str, Any], reminders: dict[str, Any], now: datetime) -
         _upsert_schedule(OFF_SCHEDULE, due, {"reminder": {"kind": "off", "due": token}})
         reminders["off_scheduled_for"] = token
         return True
-    if due > now or schedule.get("active_sit"):
+    if due > now:
         return False
     if reminders.get("off_sent_for") == token:
-        return False
+        return _ensure_off_nudge_schedule(reminders, str(token))
     return _send(state, reminders, "off_sent_for", str(token), off_notification(state), nudge=True)
 
 
@@ -135,7 +133,7 @@ def _send(
     if result == "sent":
         reminders[field] = token
         if nudge:
-            _enqueue_off_nudge(token)
+            _ensure_off_nudge_schedule(reminders, token)
         return True
     return False
 
@@ -166,18 +164,19 @@ def _sit_still_due(state: dict[str, Any], reminders: dict[str, Any], token: str)
     return reminders.get("sit_sent_for") != token
 
 
-def _enqueue_off_nudge(token: str) -> None:
-    queue_url = nudge_queue_url()
-    if not queue_url or not token or os.environ.get("POTTY_ENV") == "local":
-        return
-    try:
-        _sqs().send_message(
-            QueueUrl=queue_url,
-            DelaySeconds=NUDGE_DELAY_SECONDS,
-            MessageBody=json.dumps({"reminder": {"kind": "off_nudge", "due": token}}),
-        )
-    except Exception:
-        logger.exception("Could not enqueue the next off-potty nudge.")
+def _ensure_off_nudge_schedule(reminders: dict[str, Any], token: str) -> bool:
+    if not token or not scheduling_enabled():
+        return False
+    if reminders.get("off_nudge_for") == token:
+        return False
+    _upsert_rate_schedule(NUDGE_SCHEDULE, {"reminder": {"kind": "off_nudge", "due": token}})
+    reminders["off_nudge_for"] = token
+    return True
+
+
+def _clear_off_nudge(reminders: dict[str, Any]) -> bool:
+    changed = _delete_schedule(NUDGE_SCHEDULE)
+    return _clear_field(reminders, "off_nudge_for") or changed
 
 
 def _reminders(state: dict[str, Any]) -> dict[str, Any]:
@@ -229,6 +228,33 @@ def _upsert_schedule(name: str, when: datetime, payload: dict[str, Any]) -> None
         client.update_schedule(**kwargs)
 
 
+def _upsert_rate_schedule(name: str, payload: dict[str, Any]) -> None:
+    client = _client()
+    kwargs = {
+        "Name": name,
+        "GroupName": "default",
+        "ScheduleExpression": "rate(1 minute)",
+        "ScheduleExpressionTimezone": "UTC",
+        "FlexibleTimeWindow": {"Mode": "OFF"},
+        "State": "ENABLED",
+        "Target": {
+            "Arn": os.environ["SCHEDULE_TARGET_ARN"],
+            "RoleArn": os.environ["SCHEDULER_ROLE_ARN"],
+            "Input": json.dumps(payload),
+            "RetryPolicy": {
+                "MaximumRetryAttempts": 2,
+                "MaximumEventAgeInSeconds": 300,
+            },
+        },
+    }
+    try:
+        client.create_schedule(**kwargs)
+    except Exception as exc:
+        if _error_code(exc) != "ConflictException":
+            raise
+        client.update_schedule(**kwargs)
+
+
 def _delete_schedule(name: str) -> bool:
     if not scheduling_enabled():
         return False
@@ -256,12 +282,6 @@ def _client() -> Any:
     import boto3
 
     return boto3.client("scheduler")
-
-
-def _sqs() -> Any:
-    import boto3
-
-    return boto3.client("sqs")
 
 
 def _error_code(exc: BaseException) -> str:
