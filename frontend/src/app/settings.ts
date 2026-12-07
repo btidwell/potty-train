@@ -24,7 +24,6 @@ export class SettingsPage {
   protected readonly notifyBusy = signal(false);
   protected readonly notifyMessage = signal('');
   protected readonly notifyTone = signal<'error' | 'ok'>('ok');
-  private workerReady?: Promise<ServiceWorkerRegistration>;
   protected readonly zones = [
     'America/New_York',
     'America/Chicago',
@@ -147,56 +146,11 @@ export class SettingsPage {
     this.notifyBusy.set(true);
     this.notifyMessage.set('');
     try {
-      if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
-        this.notifyTone.set('error');
-        this.notifyMessage.set('Notifications are unavailable in this browser.');
-        return;
-      }
-      let permission = Notification.permission;
-      if (permission === 'default') {
-        permission = await Notification.requestPermission();
-      }
-      if (permission !== 'granted') {
-        this.notifyTone.set('error');
-        this.notifyMessage.set(
-          permission === 'denied'
-            ? 'Notifications are blocked. Enable them in Settings → Notifications.'
-            : 'Notification permission was not granted.',
-        );
-        return;
-      }
-      const registration = await this.ensureWorker();
-      await navigator.serviceWorker.ready;
-      const name = (this.draft()?.child_name || this.api.state()?.settings.child_name || '').trim();
-      await registration.showNotification('Time to go potty', {
-        body: name ? `${name}. Test alert.` : 'Test alert.',
-        tag: `test:${Date.now()}`,
-      });
-      this.notifyTone.set('ok');
-      this.notifyMessage.set('Test notification sent. If you heard nothing, check Sounds for this app in iPhone Settings.');
-    } catch {
-      this.workerReady = undefined;
-      this.notifyTone.set('error');
-      this.notifyMessage.set(
-        this.installedApp()
-          ? 'Could not show a notification.'
-          : 'Install to Home Screen first, then try again.',
-      );
+      const result = await this.api.testPush();
+      this.notifyTone.set(result.ok ? 'ok' : 'error');
+      this.notifyMessage.set(result.message);
     } finally {
       this.notifyBusy.set(false);
     }
-  }
-
-  private ensureWorker(): Promise<ServiceWorkerRegistration> {
-    this.workerReady ??= navigator.serviceWorker.register('/sw.js', {
-      scope: '/',
-      updateViaCache: 'none',
-    });
-    return this.workerReady;
-  }
-
-  private installedApp(): boolean {
-    const nav = navigator as Navigator & { standalone?: boolean };
-    return window.matchMedia('(display-mode: standalone)').matches || nav.standalone === true;
   }
 }

@@ -83,6 +83,33 @@ export class Api {
     return { ok: true, message: body.message || 'Invitation sent.' };
   }
 
+  async testPush(): Promise<{ ok: boolean; message: string }> {
+    const payload = '{}';
+    const response = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: {
+        ...(await this.headers()),
+        'Content-Type': 'application/json',
+        'x-amz-content-sha256': await payloadHash(payload),
+      },
+      body: payload,
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      devices?: number;
+    };
+    if (response.status === 401) {
+      this.logout();
+      return { ok: false, message: 'Sign in again.' };
+    }
+    if (!response.ok) {
+      return { ok: false, message: body.error || 'Could not send the test notification.' };
+    }
+    const devices = typeof body.devices === 'number' ? body.devices : 0;
+    const label = devices === 1 ? '1 device' : `${devices} devices`;
+    return { ok: true, message: `Test notification sent to ${label}.` };
+  }
+
   async restore(): Promise<boolean> {
     const token = await this.sessionToken();
     if (!token) {

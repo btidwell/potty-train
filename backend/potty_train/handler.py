@@ -23,7 +23,7 @@ from typing import Any
 from potty_train.auth import auth_config, is_owner, token_is_valid, token_username
 from potty_train.directory import actor_email, list_users
 from potty_train.invites import send_invite
-from potty_train.push import PushFailed, upsert_subscription
+from potty_train.push import PushFailed, deliver, test_notification, upsert_subscription
 from potty_train.reminders import apply_reminder, sync_reminders
 from potty_train.sessions import display_ip, list_sessions, open_session, owns, revoke, touch
 from potty_train.sheet_pdf import render_log_pdf
@@ -113,6 +113,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _mutate(event, lambda state, body, now: schedule_action(state, "cancel_sit", now))
         if method == "POST" and path == "/api/push/subscribe":
             return _subscribe(event)
+        if method == "POST" and path == "/api/push/test":
+            return _test_push(event)
         if method == "POST" and path == "/api/invites":
             return _invite(event)
         return _response(404, {"error": "Not found."})
@@ -237,6 +239,20 @@ def _subscribe(event: dict[str, Any]) -> dict[str, Any]:
     upsert_subscription(state, _body(event))
     _save(state, etag)
     return _response(200, public_state(state, _server_now()))
+
+
+def _test_push(event: dict[str, Any]) -> dict[str, Any]:
+    state, etag = _load()
+    devices = len([sub for sub in state.get("push_subscriptions") or [] if isinstance(sub, dict)])
+    if devices == 0:
+        return _response(400, {"error": "No devices have notifications enabled."})
+    try:
+        deliver(state, *test_notification(state), required=True)
+    except PushFailed:
+        _save_quietly(state, etag)
+        return _response(502, {"error": "Could not reach every device. Try again."})
+    _save(state, etag)
+    return _response(200, {"ok": True, "devices": devices})
 
 
 def _remind(event: dict[str, Any]) -> dict[str, Any]:

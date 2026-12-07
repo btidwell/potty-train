@@ -87,6 +87,12 @@ def sit_notification(state: dict[str, Any]) -> tuple[str, str, str]:
     return "Sit time is up", body, f"sit:{active.get('started_at')}"
 
 
+def test_notification(state: dict[str, Any]) -> tuple[str, str, str]:
+    name = str(state["settings"].get("child_name") or "").strip()
+    body = f"{name}. Test alert." if name else "Test alert."
+    return "Time to go potty", body, f"test:{int(time.time())}"
+
+
 def deliver(state: dict[str, Any], title: str, body: str, tag: str, *, required: bool) -> str:
     """Send one notification to every stored subscription.
 
