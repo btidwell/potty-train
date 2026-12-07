@@ -79,6 +79,12 @@ def off_notification(state: dict[str, Any]) -> tuple[str, str, str]:
     return "Time to go potty", body, f"off:{schedule.get('next_sit_at')}"
 
 
+def off_nudge_notification(state: dict[str, Any]) -> tuple[str, str, str]:
+    """Same copy as the first off alert, with a unique tag so repeats re-alert."""
+    title, body, _tag = off_notification(state)
+    return title, body, f"off-nudge:{state['schedule'].get('next_sit_at')}:{int(time.time())}"
+
+
 def sit_notification(state: dict[str, Any]) -> tuple[str, str, str]:
     active = state["schedule"]["active_sit"]
     name = str(state["settings"].get("child_name") or "").strip()

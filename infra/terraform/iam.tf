@@ -74,6 +74,18 @@ resource "aws_iam_role_policy" "api" {
             "iam:PassedToService" = "scheduler.amazonaws.com"
           }
         }
+      },
+      {
+        Sid    = "OffNudgeQueue"
+        Effect = "Allow"
+        Action = [
+          "sqs:SendMessage",
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:ChangeMessageVisibility",
+        ]
+        Resource = aws_sqs_queue.off_nudge.arn
       }
     ]
   })
