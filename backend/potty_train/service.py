@@ -3,6 +3,8 @@
 The schedule clock is separate from the sheet. A scheduled sit or a sit the
 child asked for starts a new off-potty interval when it ends. An accident sit
 does not reset that clock: the next trip stays on the original schedule.
+A bowel movement is the exception. After a potty BM or a soiled accident, the
+next wait is 15 minutes, or sooner if the original deadline is already closer.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from potty_train.rules import current_interval, recompute_entries, streak_status
+from potty_train.rules import current_interval, has_bowel_movement, recompute_entries, streak_status
 
 KINDS = {"scheduled", "asked", "accident", "manual"}
 
@@ -254,8 +256,22 @@ def _finish_sit_if_needed(state: dict[str, Any], entry: dict[str, Any], now: dat
             schedule["timer_interval_minutes"] = None
             return
         schedule["running"] = True
+        preserved_at = _parse_iso(preserved)
+        if has_bowel_movement(entry):
+            follow_at = now + timedelta(minutes=new_interval)
+            if preserved_at <= now:
+                schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
+                schedule["next_sit_at"] = now.isoformat()
+                return
+            if preserved_at <= follow_at:
+                schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
+                schedule["next_sit_at"] = preserved
+                return
+            schedule["timer_interval_minutes"] = new_interval
+            schedule["next_sit_at"] = follow_at.isoformat()
+            return
         schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
-        if _parse_iso(preserved) > now:
+        if preserved_at > now:
             schedule["next_sit_at"] = preserved
         else:
             schedule["next_sit_at"] = now.isoformat()

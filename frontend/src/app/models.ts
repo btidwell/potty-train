@@ -44,6 +44,8 @@ export interface Entry {
 
 export interface Derived {
   current_interval_minutes: number;
+  plan_interval_minutes: number;
+  bm_followup: boolean;
   dry_streak: number;
   dry_needed: number;
   dry_streak_has_void: boolean;

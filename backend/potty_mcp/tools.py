@@ -64,6 +64,8 @@ def get_schedule() -> str:
                 key: view["derived"][key]
                 for key in (
                     "current_interval_minutes",
+                    "plan_interval_minutes",
+                    "bm_followup",
                     "dry_streak",
                     "accident_streak",
                     "today",
@@ -142,6 +144,7 @@ def analyze_progress(days: int = 3) -> str:
             "rules": {
                 "add_step_after": "3 dry intervals in a row with at least one toilet void",
                 "subtract_step_after": "2 accident intervals in a row",
+                "bm_followup": "after a bowel movement, the next off-potty interval is 15 minutes",
             },
             "daily": daily,
         }

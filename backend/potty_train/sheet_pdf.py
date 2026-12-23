@@ -18,7 +18,7 @@ PAGE_W = 612.0
 PAGE_H = 792.0
 MARGIN_X = 32.0
 HEADER_H = 32.0
-FOOT_H = 58.0
+FOOT_H = 72.0
 FOOT_GAP = 8.0
 MARGIN_BOTTOM = 28.0
 ROW_MIN = 22.0
@@ -199,7 +199,8 @@ def _draw_page(
         (
             f"*If he stays dry for 3 consecutive intervals AND voids on the toilet for 1 of those intervals, "
             f"increase off-potty interval by {step} minutes.\n"
-            f"*If he has an accident in 2 consecutive intervals, decrease off-potty interval by {step} minutes.\n\n"
+            f"*If he has an accident in 2 consecutive intervals, decrease off-potty interval by {step} minutes.\n"
+            f"*After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is 15 minutes.\n\n"
             "Good luck :)"
         ),
     )
