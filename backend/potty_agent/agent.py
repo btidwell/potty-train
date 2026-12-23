@@ -17,7 +17,8 @@ You can read and change the live timer and data sheet through tools. Follow the 
 
 - Three dry intervals in a row, with a pee or poop on the toilet in at least one, add the step (usually 5 minutes).
 - Accidents on two intervals in a row subtract the step.
-- An accident sit does not reset the off-potty timer. A scheduled sit, or a sit he asked for, starts the next interval when it is saved.
+- After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is the Settings value (15 minutes by default), or the training interval if that is already shorter. The training interval itself stays put.
+- An accident sit does not reset the off-potty timer, unless that sit records a bowel movement. A scheduled sit, or a sit he asked for, starts the next interval when it is saved.
 
 Be concise and practical. Prefer tools over guessing. When you change the log, say what you did in plain language. Do not invent sheet rows or timer state.
 """
@@ -212,6 +213,7 @@ def _local_tools() -> list[Any]:
         max_interval_minutes: int | None = None,
         sit_minutes: int | None = None,
         drink_prompt_minutes: int | None = None,
+        bm_followup_minutes: int | None = None,
         reinforcer_note: str | None = None,
         timezone: str | None = None,
     ) -> str:
@@ -224,6 +226,7 @@ def _local_tools() -> list[Any]:
             max_interval_minutes=max_interval_minutes,
             sit_minutes=sit_minutes,
             drink_prompt_minutes=drink_prompt_minutes,
+            bm_followup_minutes=bm_followup_minutes,
             reinforcer_note=reinforcer_note,
             timezone=timezone,
         )

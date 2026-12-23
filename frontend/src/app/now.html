@@ -35,7 +35,11 @@
         He can get up when he goes, or when this timer ends.
       </p>
       @if (sit.kind === 'accident') {
-        <p>Stay neutral. The off-potty timer is still running toward the next scheduled sit.</p>
+        @if (soiled || bm) {
+          <p>Stay neutral. A bowel movement makes the next wait {{ bmWait() }} minutes, unless the sit already on the clock is sooner.</p>
+        } @else {
+          <p>Stay neutral. The off-potty timer is still running toward the next scheduled sit.</p>
+        }
       }
     </section>
 
@@ -59,7 +63,11 @@
       @if (wet || soiled) {
         <p class="script neutral">
           No scolding and no comforting the accident. If he also goes in the potty, praise and reward that part.
-          Record both. Do not reset the off-potty timer.
+          @if (soiled || bm) {
+            Record both. The next wait is {{ bmWait() }} minutes after a bowel movement, unless the sit already on the clock is sooner.
+          } @else {
+            Record both. Do not reset the off-potty timer.
+          }
         </p>
       }
       <label for="comment">Comment</label>
@@ -74,7 +82,11 @@
       <section class="hero">
         <p class="eyebrow">Off-potty interval {{ log.derived.current_interval_minutes }} min</p>
         <p class="clock">Ready</p>
-        <p>Start the timer when training for the day begins. The first sit can also happen right now.</p>
+        @if (log.derived.bm_followup) {
+          <p>The last row had a bowel movement, so this wait is {{ log.derived.current_interval_minutes }} minutes. After that sit, the training interval is {{ log.derived.plan_interval_minutes }} minutes unless there is another bowel movement.</p>
+        } @else {
+          <p>Start the timer when training for the day begins. The first sit can also happen right now.</p>
+        }
       </section>
       <div class="actions">
         <button class="primary" type="button" (click)="startTimer()" [disabled]="api.busy()">Start {{ log.derived.current_interval_minutes }}-min timer</button>
@@ -84,7 +96,12 @@
       <section class="hero" [class.due]="offLeft() <= 0">
         <p class="eyebrow">Next sit · {{ log.schedule.timer_interval_minutes }} min timer</p>
         <p class="clock" aria-live="polite">{{ offLeft() <= 0 ? 'Time to sit' : clock(offLeft()) }}</p>
-        @if (log.schedule.timer_interval_minutes !== log.derived.current_interval_minutes) {
+        @if (log.derived.bm_followup) {
+          <p>This wait is for a follow-up sit after the last bowel movement. After that sit, the training interval is {{ log.derived.plan_interval_minutes }} minutes unless there is another bowel movement.</p>
+        }
+        @if (log.derived.bm_followup && log.schedule.timer_interval_minutes !== log.derived.current_interval_minutes) {
+          <p>The sit already on the clock is sooner than {{ log.derived.current_interval_minutes }} minutes, so that deadline stays.</p>
+        } @else if (log.schedule.timer_interval_minutes !== log.derived.current_interval_minutes) {
           <p>This timer was started at {{ log.schedule.timer_interval_minutes }} min. The next one will use {{ log.derived.current_interval_minutes }} min.</p>
         }
       </section>

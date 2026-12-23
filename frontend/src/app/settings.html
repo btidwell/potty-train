@@ -54,6 +54,18 @@
         <input name="max_interval_minutes" type="number" min="5" max="240" [(ngModel)]="form.max_interval_minutes" />
       </label>
     </div>
+    <label>After a bowel movement (minutes)
+      <select name="bm_followup_minutes" [(ngModel)]="form.bm_followup_minutes">
+        @for (minutes of bmFollowupOptions(); track minutes) {
+          <option [ngValue]="minutes">{{ minutes }}</option>
+        }
+      </select>
+    </label>
+    <p class="hint">
+      After a potty BM or a soiled accident, the next wait uses this many minutes.
+      Choices go up by 5, from the minimum interval through the current off-potty interval
+      ({{ currentPlanInterval() }} min).
+    </p>
     <label>Sit length (minutes)
       <input name="sit_minutes" type="number" min="1" max="15" [(ngModel)]="form.sit_minutes" />
     </label>

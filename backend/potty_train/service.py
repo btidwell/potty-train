@@ -3,6 +3,9 @@
 The schedule clock is separate from the sheet. A scheduled sit or a sit the
 child asked for starts a new off-potty interval when it ends. An accident sit
 does not reset that clock: the next trip stays on the original schedule.
+A bowel movement is the exception. After a potty BM or a soiled accident, the
+next wait is the configured post-BM interval, or sooner if the original
+deadline is already closer.
 """
 
 from __future__ import annotations
@@ -13,7 +16,14 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from potty_train.rules import current_interval, recompute_entries, streak_status
+from potty_train.rules import (
+    DEFAULT_BM_FOLLOWUP_MINUTES,
+    current_interval,
+    has_bowel_movement,
+    plan_interval,
+    recompute_entries,
+    streak_status,
+)
 
 KINDS = {"scheduled", "asked", "accident", "manual"}
 
@@ -27,9 +37,17 @@ def default_settings() -> dict[str, Any]:
         "max_interval_minutes": 120,
         "sit_minutes": 5,
         "drink_prompt_minutes": 10,
+        "bm_followup_minutes": DEFAULT_BM_FOLLOWUP_MINUTES,
         "reinforcer_note": "",
         "timezone": "America/New_York",
     }
+
+
+def ensure_settings(state: dict[str, Any]) -> None:
+    """Fill settings added after a log was first saved."""
+    settings = state.setdefault("settings", {})
+    for key, value in default_settings().items():
+        settings.setdefault(key, value)
 
 
 def default_state() -> dict[str, Any]:
@@ -50,6 +68,7 @@ def default_state() -> dict[str, Any]:
 
 
 def public_state(state: dict[str, Any], now: datetime) -> dict[str, Any]:
+    ensure_settings(state)
     settings = state["settings"]
     entries = recompute_entries(deepcopy(state["entries"]), settings)
     status = streak_status(state["entries"], settings)
@@ -115,7 +134,9 @@ def _deadline_token(value: Any) -> str | None:
 
 
 def update_settings(state: dict[str, Any], payload: dict[str, Any]) -> None:
+    ensure_settings(state)
     settings = deepcopy(state["settings"])
+    previous_followup = int(settings.get("bm_followup_minutes") or DEFAULT_BM_FOLLOWUP_MINUTES)
     fields = {
         "child_name": _clean_text(payload.get("child_name", settings["child_name"]), 80),
         "starting_interval_minutes": _minutes(payload.get("starting_interval_minutes", settings["starting_interval_minutes"]), 5, 240),
@@ -124,6 +145,11 @@ def update_settings(state: dict[str, Any], payload: dict[str, Any]) -> None:
         "max_interval_minutes": _minutes(payload.get("max_interval_minutes", settings["max_interval_minutes"]), 5, 240),
         "sit_minutes": _minutes(payload.get("sit_minutes", settings["sit_minutes"]), 1, 15),
         "drink_prompt_minutes": _minutes(payload.get("drink_prompt_minutes", settings["drink_prompt_minutes"]), 0, 60),
+        "bm_followup_minutes": _minutes(
+            payload.get("bm_followup_minutes", settings.get("bm_followup_minutes", DEFAULT_BM_FOLLOWUP_MINUTES)),
+            5,
+            240,
+        ),
         "reinforcer_note": _clean_text(payload.get("reinforcer_note", settings["reinforcer_note"]), 240),
         "timezone": _timezone(payload.get("timezone", settings["timezone"])),
     }
@@ -131,6 +157,13 @@ def update_settings(state: dict[str, Any], payload: dict[str, Any]) -> None:
         raise ValueError("Minimum interval cannot be above the maximum.")
     if not (fields["min_interval_minutes"] <= fields["starting_interval_minutes"] <= fields["max_interval_minutes"]):
         raise ValueError("Starting interval must sit between the minimum and the maximum.")
+    if fields["bm_followup_minutes"] % 5 != 0:
+        raise ValueError("Post-BM interval must be in 5-minute steps.")
+    if fields["bm_followup_minutes"] < fields["min_interval_minutes"]:
+        raise ValueError("Post-BM interval cannot be below the minimum interval.")
+    plan = plan_interval(recompute_entries(deepcopy(state["entries"]), fields), fields)
+    if fields["bm_followup_minutes"] > plan and fields["bm_followup_minutes"] != previous_followup:
+        raise ValueError("Post-BM interval cannot be longer than the current off-potty interval.")
     state["settings"] = fields
 
 
@@ -254,8 +287,22 @@ def _finish_sit_if_needed(state: dict[str, Any], entry: dict[str, Any], now: dat
             schedule["timer_interval_minutes"] = None
             return
         schedule["running"] = True
+        preserved_at = _parse_iso(preserved)
+        if has_bowel_movement(entry):
+            follow_at = now + timedelta(minutes=new_interval)
+            if preserved_at <= now:
+                schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
+                schedule["next_sit_at"] = now.isoformat()
+                return
+            if preserved_at <= follow_at:
+                schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
+                schedule["next_sit_at"] = preserved
+                return
+            schedule["timer_interval_minutes"] = new_interval
+            schedule["next_sit_at"] = follow_at.isoformat()
+            return
         schedule["timer_interval_minutes"] = active.get("preserved_timer_interval_minutes") or new_interval
-        if _parse_iso(preserved) > now:
+        if preserved_at > now:
             schedule["next_sit_at"] = preserved
         else:
             schedule["next_sit_at"] = now.isoformat()

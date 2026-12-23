@@ -13,6 +13,7 @@ from potty_train.service import (
     schedule_action,
     start_sit,
     update_entry,
+    update_settings,
 )
 
 NOW = datetime(2026, 11, 13, 15, 0, tzinfo=timezone.utc)
@@ -27,7 +28,7 @@ PRACTICE = [
     (False, False, 20, "same"),
     (False, False, 20, "same"),
     (False, True, 20, "same"),  # soiled, coded below as wet=False soiled=True via flag
-    (False, True, 20, "decrease"),
+    (False, True, 15, "decrease"),  # bowel movement shortens only this next wait
     (False, True, 15, "same"),
     (False, False, 15, "same"),
     (False, False, 15, "same"),
@@ -141,6 +142,246 @@ def test_practice_sheet_interval_changes():
         assert row["interval_minutes"] == interval, (index, row)
         assert row["decision"] == decision, (index, row)
     assert view["derived"]["current_interval_minutes"] == 20
+
+
+def _raise_starting_interval(state, minutes):
+    state["settings"]["starting_interval_minutes"] = minutes
+    state["settings"]["max_interval_minutes"] = max(state["settings"]["max_interval_minutes"], minutes)
+
+
+def _sit_at(state, minutes, **marks):
+    moment = NOW + timedelta(minutes=minutes)
+    create_entry(
+        state,
+        {
+            "date": "2026-11-13",
+            "time": moment.strftime("%H:%M"),
+            "kind": marks.pop("kind", "manual"),
+            "toilet_urine": marks.pop("toilet_urine", False),
+            "toilet_bm": marks.pop("toilet_bm", False),
+            "accident_wet": marks.pop("accident_wet", False),
+            "accident_soiled": marks.pop("accident_soiled", False),
+            "now": moment.isoformat(),
+            **marks,
+        },
+        moment,
+    )
+    return moment
+
+
+def test_toilet_bm_shortens_only_the_next_interval():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["entries"][0]["interval_minutes"] == 45
+    assert view["entries"][0]["decision_note"] == "next 15 min"
+    assert view["derived"]["current_interval_minutes"] == 15
+    assert view["derived"]["plan_interval_minutes"] == 45
+    assert view["derived"]["bm_followup"] is True
+
+    _sit_at(state, 15)
+    view = public_state(state, NOW)
+    assert view["entries"][1]["interval_minutes"] == 15
+    assert view["derived"]["current_interval_minutes"] == 45
+    assert view["derived"]["plan_interval_minutes"] == 45
+    assert view["derived"]["bm_followup"] is False
+
+
+def test_soiled_accident_shortens_only_the_next_interval():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, accident_soiled=True)
+    view = public_state(state, NOW)
+    assert view["derived"]["current_interval_minutes"] == 15
+    assert view["derived"]["accident_streak"] == 1
+
+    _sit_at(state, 15, accident_wet=True)
+    view = public_state(state, NOW)
+    assert view["entries"][1]["interval_minutes"] == 15
+    assert view["entries"][1]["plan_interval_minutes"] == 45
+    assert view["entries"][1]["decision"] == "decrease"
+    assert view["derived"]["current_interval_minutes"] == 40
+    assert view["derived"]["plan_interval_minutes"] == 40
+
+
+def test_wet_accident_does_not_shorten_the_interval():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, accident_wet=True)
+    view = public_state(state, NOW)
+    assert view["derived"]["current_interval_minutes"] == 45
+    assert view["derived"]["bm_followup"] is False
+
+
+def test_bm_followup_does_not_lengthen_a_short_interval():
+    state = default_state()
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["derived"]["current_interval_minutes"] == 15
+    assert view["entries"][0]["decision_note"] == ""
+
+
+def test_bm_on_the_third_dry_sit_still_raises_the_plan():
+    state = default_state()
+    _log(state, 0, urine=False, accident=False)
+    _log(state, 1, urine=False, accident=False)
+    _sit_at(state, 2, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["entries"][2]["decision"] == "increase"
+    assert view["entries"][2]["decision_note"] == "increase 5 min; next 15 min"
+    assert view["derived"]["plan_interval_minutes"] == 20
+    assert view["derived"]["current_interval_minutes"] == 15
+
+    _sit_at(state, 17)
+    view = public_state(state, NOW)
+    assert view["entries"][3]["interval_minutes"] == 15
+    assert view["derived"]["current_interval_minutes"] == 20
+
+
+def test_scheduled_bm_starts_a_15_minute_timer():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    start_sit(state, "scheduled", NOW)
+    saved = NOW + timedelta(minutes=5)
+    create_entry(
+        state,
+        {
+            "kind": "scheduled",
+            "toilet_bm": True,
+            "date": "2026-11-13",
+            "time": "10:05",
+        },
+        saved,
+    )
+    assert state["schedule"]["timer_interval_minutes"] == 15
+    assert state["schedule"]["next_sit_at"] == (saved + timedelta(minutes=15)).isoformat()
+
+
+def test_soiled_accident_shortens_a_long_running_timer():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    schedule_action(state, "start_timer", NOW)
+    later = NOW + timedelta(minutes=4)
+    start_sit(state, "accident", later)
+    create_entry(
+        state,
+        {
+            "date": "2026-11-13",
+            "time": "10:04",
+            "kind": "accident",
+            "accident_soiled": True,
+            "now": later.isoformat(),
+        },
+        later,
+    )
+    assert state["schedule"]["running"] is True
+    assert state["schedule"]["timer_interval_minutes"] == 15
+    assert state["schedule"]["next_sit_at"] == (later + timedelta(minutes=15)).isoformat()
+
+
+def test_soiled_accident_keeps_a_sooner_original_deadline():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    schedule_action(state, "start_timer", NOW)
+    original = state["schedule"]["next_sit_at"]
+    later = NOW + timedelta(minutes=35)
+    start_sit(state, "accident", later)
+    create_entry(
+        state,
+        {
+            "date": "2026-11-13",
+            "time": "10:35",
+            "kind": "accident",
+            "accident_soiled": True,
+            "now": later.isoformat(),
+        },
+        later,
+    )
+    assert state["schedule"]["next_sit_at"] == original
+    assert state["schedule"]["timer_interval_minutes"] == 45
+
+
+def test_toilet_bm_during_an_accident_sit_shortens_the_timer():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    schedule_action(state, "start_timer", NOW)
+    later = NOW + timedelta(minutes=4)
+    start_sit(state, "accident", later)
+    create_entry(
+        state,
+        {
+            "date": "2026-11-13",
+            "time": "10:04",
+            "kind": "accident",
+            "toilet_bm": True,
+            "accident_wet": True,
+            "now": later.isoformat(),
+        },
+        later,
+    )
+    assert state["schedule"]["timer_interval_minutes"] == 15
+    assert state["schedule"]["next_sit_at"] == (later + timedelta(minutes=15)).isoformat()
+
+
+def test_start_timer_after_a_bm_uses_15_minutes():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, toilet_bm=True)
+    schedule_action(state, "start_timer", NOW + timedelta(minutes=1))
+    assert state["schedule"]["timer_interval_minutes"] == 15
+
+
+def test_configured_bm_followup_uses_the_settings_value():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    update_settings(state, {"bm_followup_minutes": 20})
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["settings"]["bm_followup_minutes"] == 20
+    assert view["entries"][0]["decision_note"] == "next 20 min"
+    assert view["derived"]["current_interval_minutes"] == 20
+    assert view["derived"]["plan_interval_minutes"] == 45
+
+    start_sit(state, "scheduled", NOW + timedelta(minutes=20))
+    saved = NOW + timedelta(minutes=25)
+    create_entry(
+        state,
+        {"kind": "scheduled", "date": "2026-11-13", "time": "15:25"},
+        saved,
+    )
+    assert state["schedule"]["timer_interval_minutes"] == 45
+
+
+def test_bm_followup_setting_must_be_a_five_minute_step_up_to_the_plan():
+    state = default_state()
+    with pytest.raises(ValueError, match="5-minute"):
+        update_settings(state, {"bm_followup_minutes": 17})
+    with pytest.raises(ValueError, match="current off-potty"):
+        update_settings(state, {"bm_followup_minutes": 20})
+    _raise_starting_interval(state, 45)
+    update_settings(state, {"bm_followup_minutes": 20})
+    assert state["settings"]["bm_followup_minutes"] == 20
+
+
+def test_missing_bm_followup_setting_defaults_to_15():
+    state = default_state()
+    del state["settings"]["bm_followup_minutes"]
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["settings"]["bm_followup_minutes"] == 15
+    assert view["derived"]["current_interval_minutes"] == 15
+
+
+def test_deleting_the_bm_row_restores_the_plan_interval():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, toilet_bm=True)
+    delete_entry(state, state["entries"][-1]["id"])
+    view = public_state(state, NOW)
+    assert view["derived"]["current_interval_minutes"] == 45
+    assert view["derived"]["bm_followup"] is False
 
 
 def test_three_dry_without_a_void_does_not_increase():

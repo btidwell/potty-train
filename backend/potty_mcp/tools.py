@@ -13,6 +13,7 @@ from typing import Any
 from potty_train.service import (
     create_entry,
     delete_entry,
+    ensure_settings,
     public_state,
     schedule_action,
     start_sit,
@@ -36,7 +37,9 @@ def _now() -> datetime:
 
 
 def _load() -> tuple[dict[str, Any], str]:
-    return _store().load()
+    state, etag = _store().load()
+    ensure_settings(state)
+    return state, etag
 
 
 def _save(state: dict[str, Any], etag: str) -> str:
@@ -64,6 +67,8 @@ def get_schedule() -> str:
                 key: view["derived"][key]
                 for key in (
                     "current_interval_minutes",
+                    "plan_interval_minutes",
+                    "bm_followup",
                     "dry_streak",
                     "accident_streak",
                     "today",
@@ -142,6 +147,7 @@ def analyze_progress(days: int = 3) -> str:
             "rules": {
                 "add_step_after": "3 dry intervals in a row with at least one toilet void",
                 "subtract_step_after": "2 accident intervals in a row",
+                "bm_followup": "after a bowel movement, the next off-potty interval is the configured post-BM wait",
             },
             "daily": daily,
         }
@@ -282,6 +288,7 @@ def change_settings(
     max_interval_minutes: int | None = None,
     sit_minutes: int | None = None,
     drink_prompt_minutes: int | None = None,
+    bm_followup_minutes: int | None = None,
     reinforcer_note: str | None = None,
     timezone: str | None = None,
 ) -> str:
@@ -295,6 +302,7 @@ def change_settings(
         max_interval_minutes: Ceiling for the interval.
         sit_minutes: How long a sit lasts.
         drink_prompt_minutes: Drink reminder offset during a sit.
+        bm_followup_minutes: Off-potty wait after a bowel movement, in 5-minute steps.
         reinforcer_note: Short reinforcer reminder.
         timezone: IANA timezone name.
     """
@@ -307,6 +315,7 @@ def change_settings(
         "max_interval_minutes": max_interval_minutes,
         "sit_minutes": sit_minutes,
         "drink_prompt_minutes": drink_prompt_minutes,
+        "bm_followup_minutes": bm_followup_minutes,
         "reinforcer_note": reinforcer_note,
         "timezone": timezone,
     }.items():

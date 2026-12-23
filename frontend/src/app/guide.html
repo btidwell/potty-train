@@ -31,7 +31,8 @@
     <li>He sits the full {{ sit() }} minutes unless he voids in the potty again.</li>
     <li>If he does void in the potty, praise and reward that the same way as any other success.</li>
     <li>Record both the accident and the toilet void.</li>
-    <li>Do not reset the off-potty timer. The next scheduled sit stays where it was.</li>
+    <li>A wet accident does not reset the off-potty timer. The next scheduled sit stays where it was.</li>
+    <li>A soiled accident, or a bowel movement during the accident sit, is different: the next wait is {{ bmFollowup() }} minutes, unless the training interval is already shorter or the original sit is already sooner. Change that wait in Settings.</li>
     <li>Stay neutral while you clean up. No reprimands and no comforting phrases about the accident. Attention goes to the behavior you want to see more of.</li>
   </ul>
 
@@ -43,5 +44,6 @@
     <li>Accidents on 2 intervals in a row: decrease by {{ step() }} minutes.</li>
     <li>A toilet void on the same row as an accident still counts as an accident. The dry streak starts over.</li>
     <li>The new interval applies to the next row, which is how the practice sheet is marked.</li>
+    <li>After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is {{ bmFollowup() }} minutes. If the training interval is already that short or shorter, the training wait stays. The training interval itself does not drop. After that follow-up sit, the usual interval comes back unless there is another bowel movement. Settings lists this wait in 5-minute steps, up to the current off-potty interval.</li>
   </ul>
 </article>

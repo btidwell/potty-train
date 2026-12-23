@@ -31,6 +31,7 @@ from potty_train.sheet_pdf import render_log_pdf
 from potty_train.service import (
     create_entry,
     delete_entry,
+    ensure_settings,
     public_state,
     resolve_now,
     schedule_action,
@@ -367,7 +368,9 @@ def _bearer(event: dict[str, Any]) -> str:
 
 
 def _load() -> tuple[dict[str, Any], str]:
-    return _store().load()
+    state, etag = _store().load()
+    ensure_settings(state)
+    return state, etag
 
 
 def _save(state: dict[str, Any], etag: str) -> str:

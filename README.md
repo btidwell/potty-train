@@ -6,7 +6,8 @@ The data sheet is the rule the app follows, because that is the rule the filled-
 
 - Dry for 3 intervals in a row, with a pee or poop on the toilet in at least one of them: add the step (5 minutes by default).
 - Accidents on 2 intervals in a row: subtract the step.
-- An accident sit does not reset the off-potty timer. A scheduled sit, or a sit he asked for, starts the next interval when it is saved.
+- After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is the Settings value (15 minutes by default), or the training interval if that is already shorter. The training interval itself stays put. Settings offers that wait in 5-minute steps, up to the current off-potty interval.
+- An accident sit does not reset the off-potty timer, unless that sit records a bowel movement. A scheduled sit, or a sit he asked for, starts the next interval when it is saved.
 
 The instruction pages also mention adding 5–10 minutes. Change the step in Settings if you want 10.
 

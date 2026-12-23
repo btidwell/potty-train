@@ -108,6 +108,32 @@ export class SettingsPage {
     return this.zones;
   }
 
+  protected currentPlanInterval(): number {
+    return this.api.state()?.derived.plan_interval_minutes ?? this.draft()?.starting_interval_minutes ?? 15;
+  }
+
+  protected bmFollowupOptions(): number[] {
+    const form = this.draft();
+    if (!form) {
+      return [15];
+    }
+    const low = form.min_interval_minutes;
+    const plan = this.currentPlanInterval();
+    const options: number[] = [];
+    const start = Math.ceil(low / 5) * 5;
+    for (let minutes = start; minutes <= plan; minutes += 5) {
+      options.push(minutes);
+    }
+    if (plan >= low && !options.includes(plan)) {
+      options.push(plan);
+    }
+    const current = form.bm_followup_minutes;
+    if (current && !options.includes(current)) {
+      options.push(current);
+    }
+    return options.sort((left, right) => left - right);
+  }
+
   protected async save(): Promise<void> {
     const draft = this.draft();
     if (!draft) {

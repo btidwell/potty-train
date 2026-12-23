@@ -173,6 +173,7 @@ def change_settings(
     max_interval_minutes: int | None = None,
     sit_minutes: int | None = None,
     drink_prompt_minutes: int | None = None,
+    bm_followup_minutes: int | None = None,
     reinforcer_note: str | None = None,
     timezone: str | None = None,
 ) -> str:
@@ -186,6 +187,7 @@ def change_settings(
         max_interval_minutes: Ceiling for the interval.
         sit_minutes: How long a sit lasts.
         drink_prompt_minutes: Drink reminder offset during a sit.
+        bm_followup_minutes: Off-potty wait after a bowel movement, in 5-minute steps.
         reinforcer_note: Short reinforcer reminder.
         timezone: IANA timezone name.
     """
@@ -197,6 +199,7 @@ def change_settings(
         max_interval_minutes=max_interval_minutes,
         sit_minutes=sit_minutes,
         drink_prompt_minutes=drink_prompt_minutes,
+        bm_followup_minutes=bm_followup_minutes,
         reinforcer_note=reinforcer_note,
         timezone=timezone,
     )

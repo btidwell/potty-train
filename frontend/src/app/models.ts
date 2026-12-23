@@ -6,6 +6,7 @@ export interface Settings {
   max_interval_minutes: number;
   sit_minutes: number;
   drink_prompt_minutes: number;
+  bm_followup_minutes: number;
   reinforcer_note: string;
   timezone: string;
 }
@@ -44,6 +45,8 @@ export interface Entry {
 
 export interface Derived {
   current_interval_minutes: number;
+  plan_interval_minutes: number;
+  bm_followup: boolean;
   dry_streak: number;
   dry_needed: number;
   dry_streak_has_void: boolean;
