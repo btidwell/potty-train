@@ -31,10 +31,11 @@ def render_log_pdf(entries: list[dict[str, Any]], settings: dict[str, Any]) -> b
     rows = [_row(entry) for entry in ordered]
     name = str(settings.get("child_name") or "").strip()
     step = int(settings["step_minutes"])
+    followup = int(settings.get("bm_followup_minutes") or 15)
     pdf = FPDF(unit="pt", format="Letter")
     pdf.set_auto_page_break(False)
     pdf.set_margin(0)
-    _draw(pdf, rows, step, name)
+    _draw(pdf, rows, step, name, followup)
     return bytes(pdf.output())
 
 
@@ -113,7 +114,7 @@ def _columns(top: float) -> list[tuple[float, float]]:
     return columns
 
 
-def _draw(pdf: FPDF, rows: list[dict[str, Any]], step: int, name: str) -> None:
+def _draw(pdf: FPDF, rows: list[dict[str, Any]], step: int, name: str, followup: int) -> None:
     per_page, row_h = _rows_per_page(bool(name))
     per_page = int(per_page)
     pages: list[list[dict[str, Any] | None]] = []
@@ -127,7 +128,7 @@ def _draw(pdf: FPDF, rows: list[dict[str, Any]], step: int, name: str) -> None:
             pages.append(chunk)
     for number, chunk in enumerate(pages, start=1):
         pdf.add_page()
-        _draw_page(pdf, chunk, row_h, step, name, number, len(pages))
+        _draw_page(pdf, chunk, row_h, step, name, followup, number, len(pages))
 
 
 def _draw_page(
@@ -136,6 +137,7 @@ def _draw_page(
     row_h: float,
     step: int,
     name: str,
+    followup: int,
     page_no: int,
     page_count: int,
 ) -> None:
@@ -200,7 +202,7 @@ def _draw_page(
             f"*If he stays dry for 3 consecutive intervals AND voids on the toilet for 1 of those intervals, "
             f"increase off-potty interval by {step} minutes.\n"
             f"*If he has an accident in 2 consecutive intervals, decrease off-potty interval by {step} minutes.\n"
-            f"*After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is 15 minutes.\n\n"
+            f"*After a bowel movement, on the potty or as a soiled accident, the next off-potty interval is {followup} minutes.\n\n"
             "Good luck :)"
         ),
     )

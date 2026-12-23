@@ -197,6 +197,16 @@ export class NowPage {
     return this.state()?.settings.reinforcer_note || 'the special item he only gets for using the potty';
   }
 
+  protected bmWait(): number {
+    const state = this.state();
+    if (!state) {
+      return 15;
+    }
+    const plan = state.derived.plan_interval_minutes;
+    const configured = state.settings.bm_followup_minutes ?? 15;
+    return Math.min(plan, configured);
+  }
+
   private showServerTimer(expect: 'timer' | 'sit'): void {
     const schedule = this.state()?.schedule;
     const message = this.api.error().toLowerCase();

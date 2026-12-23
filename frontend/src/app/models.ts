@@ -6,6 +6,7 @@ export interface Settings {
   max_interval_minutes: number;
   sit_minutes: number;
   drink_prompt_minutes: number;
+  bm_followup_minutes: number;
   reinforcer_note: string;
   timezone: string;
 }

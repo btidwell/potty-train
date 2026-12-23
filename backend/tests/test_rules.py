@@ -13,6 +13,7 @@ from potty_train.service import (
     schedule_action,
     start_sit,
     update_entry,
+    update_settings,
 )
 
 NOW = datetime(2026, 11, 13, 15, 0, tzinfo=timezone.utc)
@@ -329,6 +330,48 @@ def test_start_timer_after_a_bm_uses_15_minutes():
     _sit_at(state, 0, toilet_bm=True)
     schedule_action(state, "start_timer", NOW + timedelta(minutes=1))
     assert state["schedule"]["timer_interval_minutes"] == 15
+
+
+def test_configured_bm_followup_uses_the_settings_value():
+    state = default_state()
+    _raise_starting_interval(state, 45)
+    update_settings(state, {"bm_followup_minutes": 20})
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["settings"]["bm_followup_minutes"] == 20
+    assert view["entries"][0]["decision_note"] == "next 20 min"
+    assert view["derived"]["current_interval_minutes"] == 20
+    assert view["derived"]["plan_interval_minutes"] == 45
+
+    start_sit(state, "scheduled", NOW + timedelta(minutes=20))
+    saved = NOW + timedelta(minutes=25)
+    create_entry(
+        state,
+        {"kind": "scheduled", "date": "2026-11-13", "time": "15:25"},
+        saved,
+    )
+    assert state["schedule"]["timer_interval_minutes"] == 45
+
+
+def test_bm_followup_setting_must_be_a_five_minute_step_up_to_the_plan():
+    state = default_state()
+    with pytest.raises(ValueError, match="5-minute"):
+        update_settings(state, {"bm_followup_minutes": 17})
+    with pytest.raises(ValueError, match="current off-potty"):
+        update_settings(state, {"bm_followup_minutes": 20})
+    _raise_starting_interval(state, 45)
+    update_settings(state, {"bm_followup_minutes": 20})
+    assert state["settings"]["bm_followup_minutes"] == 20
+
+
+def test_missing_bm_followup_setting_defaults_to_15():
+    state = default_state()
+    del state["settings"]["bm_followup_minutes"]
+    _raise_starting_interval(state, 45)
+    _sit_at(state, 0, toilet_bm=True)
+    view = public_state(state, NOW)
+    assert view["settings"]["bm_followup_minutes"] == 15
+    assert view["derived"]["current_interval_minutes"] == 15
 
 
 def test_deleting_the_bm_row_restores_the_plan_interval():

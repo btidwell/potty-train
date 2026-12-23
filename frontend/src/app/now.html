@@ -36,7 +36,7 @@
       </p>
       @if (sit.kind === 'accident') {
         @if (soiled || bm) {
-          <p>Stay neutral. A bowel movement makes the next wait 15 minutes, unless the sit already on the clock is sooner.</p>
+          <p>Stay neutral. A bowel movement makes the next wait {{ bmWait() }} minutes, unless the sit already on the clock is sooner.</p>
         } @else {
           <p>Stay neutral. The off-potty timer is still running toward the next scheduled sit.</p>
         }
@@ -64,7 +64,7 @@
         <p class="script neutral">
           No scolding and no comforting the accident. If he also goes in the potty, praise and reward that part.
           @if (soiled || bm) {
-            Record both. The next wait is 15 minutes after a bowel movement, unless the sit already on the clock is sooner.
+            Record both. The next wait is {{ bmWait() }} minutes after a bowel movement, unless the sit already on the clock is sooner.
           } @else {
             Record both. Do not reset the off-potty timer.
           }

@@ -13,9 +13,10 @@ resets when an increase is applied, so one good window does not raise the
 interval on every following dry sit.
 
 A bowel movement, either on the potty or as a soiled accident, shortens
-only the next off-potty interval to 15 minutes (or the plan interval, if
-that is already shorter). The training interval itself does not change.
-Increase and decrease still use the plan interval.
+only the next off-potty interval to the configured post-BM wait (15 minutes
+by default), or the plan interval if that is already shorter. The training
+interval itself does not change. Increase and decrease still use the plan
+interval.
 
 A row can pin logged_interval to the number written on the paper log.
 Those pins are kept even when they disagree with the rule. Zero is the
@@ -29,7 +30,7 @@ from typing import Any
 
 Decision = str  # "increase" | "decrease" | "same"
 
-BM_FOLLOWUP_MINUTES = 15
+DEFAULT_BM_FOLLOWUP_MINUTES = 15
 
 
 def is_accident(entry: dict[str, Any]) -> bool:
@@ -50,11 +51,20 @@ def clamp_interval(minutes: int, settings: dict[str, Any]) -> int:
     return max(low, min(high, minutes))
 
 
+def bm_followup_setting(settings: dict[str, Any]) -> int:
+    raw = settings.get("bm_followup_minutes", DEFAULT_BM_FOLLOWUP_MINUTES)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_BM_FOLLOWUP_MINUTES
+
+
 def followup_interval(plan: int, settings: dict[str, Any]) -> int:
     """Next wait after a bowel movement. Never longer than the plan interval."""
-    if plan <= BM_FOLLOWUP_MINUTES:
+    configured = bm_followup_setting(settings)
+    if plan <= configured:
         return plan
-    return max(int(settings["min_interval_minutes"]), min(plan, BM_FOLLOWUP_MINUTES))
+    return max(int(settings["min_interval_minutes"]), min(plan, configured))
 
 
 def recompute_entries(entries: list[dict[str, Any]], settings: dict[str, Any]) -> list[dict[str, Any]]:
